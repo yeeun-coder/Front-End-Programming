@@ -68,3 +68,12 @@ This section has moved here: [https://facebook.github.io/create-react-app/docs/d
 ### `npm run build` fails to minify
 
 This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+
+### vercel 배포
+
+vercel 회원가입 [https://vercel.com/](https://vercel.com/)
+VS-Code 터미널
+1. npm install vercel -g
+2. vercel login
+3. vercel
+
