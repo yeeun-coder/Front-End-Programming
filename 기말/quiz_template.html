@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>기말 빈칸 퀴즈</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1f2328; --mute:#6b7280; --line:#e5e7eb; --acc:#2563eb; --ok:#15803d; --bad:#b91c1c; --code:#fbfbfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color:var(--ink); background:var(--bg); display:flex; height:100vh; }
+  nav { width:270px; flex:none; overflow:auto; background:var(--panel); border-right:1px solid var(--line); padding:12px 0; }
+  nav h2 { font-size:13px; color:var(--mute); margin:14px 16px 4px; }
+  nav button { display:flex; justify-content:space-between; width:100%; text-align:left; border:0; background:none; padding:5px 16px; font:inherit; font-size:14px; cursor:pointer; color:var(--ink); }
+  nav button:hover { background:#f1f5f9; }
+  nav button.on { background:#e0e7ff; font-weight:600; }
+  nav .sc { color:var(--mute); font-size:12px; }
+  main { flex:1; overflow:auto; padding:20px 28px 80px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  .bar h1 { font-size:20px; margin:0 12px 0 0; }
+  .bar .path { color:var(--mute); font-size:13px; width:100%; }
+  .seg button, .act button { border:1px solid var(--line); background:var(--panel); padding:6px 12px; border-radius:6px; font:inherit; font-size:14px; cursor:pointer; }
+  .seg button.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .act button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .score { font-weight:600; margin-left:auto; }
+  pre { background:var(--code); border:1px solid var(--line); border-radius:8px; padding:14px 0; font:13.5px/1.75 ui-monospace, Menlo, Consolas, monospace; overflow:auto; margin:0; }
+  .ln { display:block; padding:0 14px; white-space:pre; }
+  .ln i { display:inline-block; width:2.4em; color:#b0b4ba; font-style:normal; user-select:none; text-align:right; margin-right:12px; }
+  .ln.cm { color:#8a8f98; }
+  input.b { font:inherit; font-size:13px; border:0; border-bottom:2px solid var(--acc); background:#eef2ff; padding:0 4px; min-width:5ch; border-radius:3px 3px 0 0; color:var(--ink); }
+  input.b:focus { outline:2px solid var(--acc); }
+  input.b.ok { border-color:var(--ok); background:#dcfce7; }
+  input.b.bad { border-color:var(--bad); background:#fee2e2; }
+  .ans { color:var(--ok); font-size:12px; margin:0 2px; }
+  .hint { color:var(--mute); font-size:13px; margin:10px 0; }
+  @media (max-width:760px) { body { flex-direction:column; height:auto; } nav { width:auto; max-height:40vh; } main { padding:14px; } }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main>
+  <div class="bar">
+    <h1 id="title"></h1>
+    <div class="seg" id="sets"></div>
+    <span class="score" id="score"></span>
+    <div class="path" id="path"></div>
+  </div>
+  <div class="bar act">
+    <button class="primary" id="check">채점 (Ctrl+Enter)</button>
+    <button id="reveal">정답 보기</button>
+    <button id="retry">틀린 것만 다시</button>
+    <button id="reset">처음부터</button>
+    <button id="next">다음 파일 →</button>
+  </div>
+  <div class="hint">import 줄에는 빈칸이 없어요 — import를 보고 유추하세요. Enter = 다음 빈칸. 띄어쓰기와 ' / " 차이는 무시하고 채점합니다.</div>
+  <pre id="code"></pre>
+</main>
+<script>
+const FILES = /*DATA*/null;
+const STOP = new Set('const let return if else true false null new import from export default className div span h1 h3 h5 td tr thead tbody li ul hr pre img src width style key size sm md lg xl xs variant mb mt my mx me px ps text center end React'.split(' '));
+const store = JSON.parse(localStorage.getItem('quizScores') || '{}');
+let cur = 0, setKey = 'A', blanks = [], inputs = [];
+
+const norm = s => s.replace(/\s+/g, '').replace(/"/g, "'");
+const isSkip = l => /^\s*(import|\/\/|\/\*|\{\/\*)/.test(l) || !l.trim();
+
+// 주석은 시험에 안 나옴: 블록 주석(/* */) 안의 줄과 줄 끝 // 주석은 빈칸 후보에서 뺀다
+function codeOnly(lines) {
+  let inBlock = false;
+  return lines.map(l => {
+    if (inBlock) { if (l.includes('*/')) inBlock = false; return ''; }
+    if (/^\s*(\{\/\*|\/\*)/.test(l)) { inBlock = !l.includes('*/'); return ''; }
+    const c = l.search(/(^|[^:])\/\//);
+    return c === -1 ? l : l.slice(0, c + 1);
+  });
+}
+
+function randomBlanks(f) {
+  const cand = [];
+  codeOnly(f.lines).forEach((l, i) => {
+    if (isSkip(l)) return;
+    const toks = [];
+    for (const m of l.matchAll(/[A-Za-z_$][\w$]*|\d+/g)) {
+      if (m[0].length < 2 && !/\d/.test(m[0])) continue;
+      if (STOP.has(m[0])) continue;
+      if (/[가-힣]/.test(l.slice(Math.max(0, m.index - 1), m.index + m[0].length + 1))) continue;
+      toks.push({ line: i + 1, start: m.index, end: m.index + m[0].length, answer: m[0] });
+    }
+    if (toks.length) cand.push(toks[Math.floor(Math.random() * toks.length)]);
+  });
+  cand.sort(() => Math.random() - 0.5);
+  return cand.slice(0, Math.min(10, Math.max(3, Math.round(cand.length / 3)))).sort((a, b) => a.line - b.line || a.start - b.start);
+}
+
+function esc(s) { return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+
+function render() {
+  const f = FILES[cur];
+  const v = f.variants.find(v => v.key === setKey);
+  blanks = setKey === 'R' ? randomBlanks(f) : (v || f.variants[0]).blanks;
+  if (setKey !== 'R' && !v) setKey = f.variants[0].key;
+  document.getElementById('title').textContent = f.name;
+  document.getElementById('path').textContent = f.lec + ' · ' + f.path;
+  document.getElementById('sets').innerHTML = f.variants.map(v => `<button data-k="${v.key}" class="${v.key === setKey ? 'on' : ''}">세트 ${esc(v.name)}</button>`).join('')
+    + `<button data-k="R" class="${setKey === 'R' ? 'on' : ''}">랜덤</button>`;
+  const byLine = {};
+  blanks.forEach((b, n) => (byLine[b.line] ||= []).push(n));
+  document.getElementById('code').innerHTML = f.lines.map((l, i) => {
+    let html = '', pos = 0;
+    for (const n of byLine[i + 1] || []) {
+      const b = blanks[n];
+      html += esc(l.slice(pos, b.start)) + `<input class="b" data-n="${n}" size="5" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+      pos = b.end;
+    }
+    html += esc(l.slice(pos));
+    return `<span class="ln${/^\s*\/\//.test(l) ? ' cm' : ''}"><i>${i + 1}</i>${html}</span>`;
+  }).join('');
+  inputs = [...document.querySelectorAll('input.b')];
+  inputs.forEach((el, k) => {
+    el.addEventListener('input', () => { el.size = Math.max(5, el.value.length + 1); el.classList.remove('ok', 'bad'); });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { check(); return; }
+      if (e.key === 'Enter') { e.preventDefault(); (inputs[k + 1] || inputs[0]).focus(); }
+    });
+  });
+  document.getElementById('score').textContent = `빈칸 ${blanks.length}개`;
+  renderNav();
+  inputs[0] && inputs[0].focus();
+}
+
+function check() {
+  let ok = 0;
+  inputs.forEach(el => {
+    const right = norm(el.value) === norm(blanks[+el.dataset.n].answer);
+    el.classList.toggle('ok', right); el.classList.toggle('bad', !right);
+    ok += right;
+  });
+  document.getElementById('score').textContent = `${ok} / ${inputs.length} 정답`;
+  if (setKey !== 'R') { store[FILES[cur].path + '|' + setKey] = `${ok}/${inputs.length}`; localStorage.setItem('quizScores', JSON.stringify(store)); renderNav(); }
+}
+
+function reveal() {
+  document.querySelectorAll('.ans').forEach(e => e.remove());
+  inputs.forEach(el => {
+    if (el.classList.contains('ok')) return;
+    const s = document.createElement('span'); s.className = 'ans'; s.textContent = '→ ' + blanks[+el.dataset.n].answer;
+    el.after(s);
+  });
+}
+
+function renderNav() {
+  let html = '', lec = '';
+  FILES.forEach((f, i) => {
+    if (f.lec !== lec) { lec = f.lec; html += `<h2>${lec}</h2>`; }
+    const sc = f.variants.map(v => store[f.path + '|' + v.key]).filter(Boolean).join(' · ');
+    html += `<button data-i="${i}" class="${i === cur ? 'on' : ''}"><span>${esc(f.name)}</span><span class="sc">${sc}</span></button>`;
+  });
+  document.getElementById('nav').innerHTML = html;
+}
+
+document.getElementById('nav').onclick = e => { const b = e.target.closest('button'); if (b) { cur = +b.dataset.i; setKey = 'A'; render(); } };
+document.getElementById('sets').onclick = e => { const b = e.target.closest('button'); if (b) { setKey = b.dataset.k; render(); } };
+document.getElementById('check').onclick = check;
+document.getElementById('reveal').onclick = () => { check(); reveal(); };
+document.getElementById('reset').onclick = render;
+document.getElementById('retry').onclick = () => {
+  document.querySelectorAll('.ans').forEach(e => e.remove());
+  const bad = inputs.filter(el => el.classList.contains('bad'));
+  bad.forEach(el => { el.value = ''; el.size = 5; el.classList.remove('bad'); });
+  bad[0] && bad[0].focus();
+};
+document.getElementById('next').onclick = () => { cur = (cur + 1) % FILES.length; setKey = 'A'; render(); };
+render();
+</script>
+</body>
+</html>
